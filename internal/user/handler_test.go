@@ -89,12 +89,44 @@ func seedUser(t *testing.T, email, code string, active bool) models.User {
 	return user
 }
 
+func seedUserWithPassword(t *testing.T, email, code string, active bool, password string) models.User {
+	t.Helper()
+	user := models.User{
+		Email:                     email,
+		Password:                  password,
+		VerificationCode:          code,
+		VerificationCodeExpiresAt: sql.NullTime{Time: time.Now().Add(15 * time.Minute), Valid: true},
+		Active:                    &active,
+		Admin:                     boolPtr(false),
+	}
+	if err := database.DB.Session(&gorm.Session{SkipHooks: true}).Create(&user).Error; err != nil {
+		t.Fatalf("failed to seed user: %v", err)
+	}
+	return user
+}
+
 func seedVerifiedUser(t *testing.T, email string) models.User {
 	t.Helper()
 	now := time.Now()
 	user := models.User{
 		Email:           email,
 		Password:        "hashedpassword",
+		EmailVerifiedAt: sql.NullTime{Time: now, Valid: true},
+		Active:          boolPtr(true),
+		Admin:           boolPtr(false),
+	}
+	if err := database.DB.Session(&gorm.Session{SkipHooks: true}).Create(&user).Error; err != nil {
+		t.Fatalf("failed to seed user: %v", err)
+	}
+	return user
+}
+
+func seedVerifiedUserWithPassword(t *testing.T, email, password string) models.User {
+	t.Helper()
+	now := time.Now()
+	user := models.User{
+		Email:           email,
+		Password:        password,
 		EmailVerifiedAt: sql.NullTime{Time: now, Valid: true},
 		Active:          boolPtr(true),
 		Admin:           boolPtr(false),
@@ -290,6 +322,32 @@ func TestCreateUser_StoresEmailNotVerified(t *testing.T) {
 	}
 }
 
+func TestCreateUser_HashesPassword(t *testing.T) {
+	app := setupUserTestApp(t)
+
+	body := map[string]string{
+		"email":                 "hashcreate@example.com",
+		"password":              "secret123",
+		"password_confirmation": "secret123",
+		"active":                "false",
+		"admin":                 "false",
+	}
+	resp := makeUserRequest(t, app, "POST", "/users", body, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("create failed: status %d", resp.StatusCode)
+	}
+
+	var user models.User
+	database.DB.Where("email = ?", "hashcreate@example.com").First(&user)
+
+	if user.Password == "secret123" {
+		t.Error("password should be stored hashed, not plaintext")
+	}
+	if !auth.CheckPasswordHash("secret123", user.Password) {
+		t.Error("stored password does not match the plaintext")
+	}
+}
+
 func TestCreateUser_InvalidEmail(t *testing.T) {
 	app := setupUserTestApp(t)
 
@@ -445,6 +503,33 @@ func TestVerifyEmail_ClearsVerificationCodeExpiry(t *testing.T) {
 	}
 }
 
+func TestVerifyEmail_DoesNotRehashPassword(t *testing.T) {
+	app := setupUserTestApp(t)
+
+	hash, err := auth.HashPassword("secret123")
+	if err != nil {
+		t.Fatalf("failed to hash password: %v", err)
+	}
+	user := seedUserWithPassword(t, "verifyhash@example.com", "123456", false, hash)
+	token := generateTestToken(t, user.ID, user.Email)
+
+	body := map[string]string{"code": "123456"}
+	resp := makeUserRequest(t, app, "POST", "/users/verify", body, token)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("verify failed: status %d", resp.StatusCode)
+	}
+
+	var updated models.User
+	database.DB.Where("id = ?", user.ID).First(&updated)
+
+	if updated.Password != hash {
+		t.Errorf("password was re-hashed: got %q, want %q", updated.Password, hash)
+	}
+	if !auth.CheckPasswordHash("secret123", updated.Password) {
+		t.Error("password no longer matches original plaintext after verify")
+	}
+}
+
 func TestVerifyEmail_WrongCode(t *testing.T) {
 	app := setupUserTestApp(t)
 
@@ -591,6 +676,35 @@ func TestResend_Success(t *testing.T) {
 	decodeJSON(t, resp, &result)
 	if result["status"] != "success" {
 		t.Errorf("status = %v, want 'success'", result["status"])
+	}
+}
+
+func TestResend_DoesNotRehashPassword(t *testing.T) {
+	app := setupUserTestApp(t)
+
+	hash, err := auth.HashPassword("secret123")
+	if err != nil {
+		t.Fatalf("failed to hash password: %v", err)
+	}
+	user := seedUserWithPassword(t, "resendhash@example.com", "111111", false, hash)
+	database.DB.Session(&gorm.Session{SkipHooks: true}).Model(&user).Updates(map[string]interface{}{
+		"VerificationCodeExpiresAt": time.Now().Add(10 * time.Minute),
+	})
+	token := generateTestToken(t, user.ID, user.Email)
+
+	resp := makeUserRequest(t, app, "POST", "/users/verify/resend", nil, token)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("resend failed: status %d", resp.StatusCode)
+	}
+
+	var updated models.User
+	database.DB.Where("id = ?", user.ID).First(&updated)
+
+	if updated.Password != hash {
+		t.Errorf("password was re-hashed: got %q, want %q", updated.Password, hash)
+	}
+	if !auth.CheckPasswordHash("secret123", updated.Password) {
+		t.Error("password no longer matches original plaintext after resend")
 	}
 }
 
@@ -782,6 +896,37 @@ func TestUpdateUser_EmptyNewPasswordDoesNotClearPassword(t *testing.T) {
 	}
 }
 
+func TestUpdateUser_DoesNotRehashPasswordWhenNoNewPassword(t *testing.T) {
+	app := setupUserTestApp(t)
+
+	hash, err := auth.HashPassword("secret123")
+	if err != nil {
+		t.Fatalf("failed to hash password: %v", err)
+	}
+	user := seedVerifiedUserWithPassword(t, "updatehash@example.com", hash)
+	token := generateTestToken(t, user.ID, user.Email)
+
+	body := map[string]string{
+		"email":  "updatehash@example.com",
+		"active": "true",
+		"admin":  "false",
+	}
+	resp := makeUserRequest(t, app, "PUT", "/users/"+strconv.Itoa(int(user.ID)), body, token)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("update failed: status %d", resp.StatusCode)
+	}
+
+	var updated models.User
+	database.DB.Where("id = ?", user.ID).First(&updated)
+
+	if updated.Password != hash {
+		t.Errorf("password was re-hashed: got %q, want %q", updated.Password, hash)
+	}
+	if !auth.CheckPasswordHash("secret123", updated.Password) {
+		t.Error("password no longer matches original plaintext after update")
+	}
+}
+
 func TestUpdateUser_NoJWT(t *testing.T) {
 	app := setupUserTestApp(t)
 
@@ -841,6 +986,32 @@ func TestForgotPassword_Success(t *testing.T) {
 
 	if result["status"] != "success" {
 		t.Errorf("status = %v, want 'success'", result["status"])
+	}
+}
+
+func TestForgotPassword_DoesNotRehashPassword(t *testing.T) {
+	app := setupUserTestApp(t)
+
+	hash, err := auth.HashPassword("secret123")
+	if err != nil {
+		t.Fatalf("failed to hash password: %v", err)
+	}
+	seedVerifiedUserWithPassword(t, "forgothash@example.com", hash)
+
+	body := map[string]string{"email": "forgothash@example.com"}
+	resp := makeUserRequest(t, app, "POST", "/users/forgot-password", body, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("forgot-password failed: status %d", resp.StatusCode)
+	}
+
+	var updated models.User
+	database.DB.Where("email = ?", "forgothash@example.com").First(&updated)
+
+	if updated.Password != hash {
+		t.Errorf("password was re-hashed: got %q, want %q", updated.Password, hash)
+	}
+	if !auth.CheckPasswordHash("secret123", updated.Password) {
+		t.Error("password no longer matches original plaintext after forgot-password")
 	}
 }
 
@@ -963,6 +1134,43 @@ func TestConfirmForgotPassword_Success(t *testing.T) {
 
 	if result["status"] != "success" {
 		t.Errorf("status = %v, want 'success'", result["status"])
+	}
+}
+
+func TestConfirmForgotPassword_HashesNewPassword(t *testing.T) {
+	app := setupUserTestApp(t)
+
+	seedVerifiedUser(t, "hashreset@example.com")
+
+	reqBody := map[string]string{"email": "hashreset@example.com"}
+	resp1 := makeUserRequest(t, app, "POST", "/users/forgot-password", reqBody, "")
+	if resp1.StatusCode != http.StatusOK {
+		t.Fatalf("forgot-password request failed: status %d", resp1.StatusCode)
+	}
+
+	var user models.User
+	database.DB.Where("email = ?", "hashreset@example.com").First(&user)
+	code := user.VerificationCode
+
+	confirmBody := map[string]string{
+		"email":                 "hashreset@example.com",
+		"code":                  code,
+		"new_password":          "newSecurePass123",
+		"password_confirmation": "newSecurePass123",
+	}
+	resp2 := makeUserRequest(t, app, "POST", "/users/forgot-password/confirm", confirmBody, "")
+	if resp2.StatusCode != http.StatusOK {
+		t.Fatalf("confirm failed: status %d", resp2.StatusCode)
+	}
+
+	var updated models.User
+	database.DB.Where("email = ?", "hashreset@example.com").First(&updated)
+
+	if updated.Password == "newSecurePass123" {
+		t.Error("new password should be stored hashed, not plaintext")
+	}
+	if !auth.CheckPasswordHash("newSecurePass123", updated.Password) {
+		t.Error("stored password does not match the new plaintext")
 	}
 }
 

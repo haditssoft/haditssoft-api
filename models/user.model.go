@@ -115,6 +115,10 @@ func (m *User) BeforeSave(tx *gorm.DB) (err error) {
 
 	// HASH PASSWORD
 	if len(trx.Password) > 0 {
+		// Skip if already hashed to avoid double-hashing on Save of a loaded record.
+		if _, costErr := bcrypt.Cost([]byte(trx.Password)); costErr == nil {
+			return nil
+		}
 
 		bytes, errod := bcrypt.GenerateFromPassword([]byte(trx.Password), 14)
 		if errod != nil {
