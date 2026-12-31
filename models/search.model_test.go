@@ -216,3 +216,56 @@ func TestQueryCombinationModelValidIndices(t *testing.T) {
 		})
 	}
 }
+
+func TestGetIndexOfKitab_RegisteredKitabs(t *testing.T) {
+	expected := []struct {
+		kitab string
+		alias string
+	}{
+		{"ShahihBukhari", "0"},
+		{"ShahihMuslim", "1"},
+		{"SunanTirmidzi", "2"},
+		{"SunanAbuDaud", "3"},
+		{"SunanNasai", "4"},
+		{"SunanIbnuMajah", "5"},
+		{"SunanDarimi", "6"},
+		{"MusnadAhmad", "7"},
+		{"MuwathaMalik", "8"},
+		{"SunanDaruquthni", "9"},
+		{"ShahihIbnuKhuzaimah", "10"},
+		{"ShahihIbnuHibban", "11"},
+		{"AlMustadrak", "12"},
+		{"MusnadSyafii", "13"},
+		{"SunanAlKubraLinNasai", "14"},
+		{"SunanAshShaghirLilBaihaqi", "15"},
+		{"SunanAlKubraLilBaihaqi", "16"},
+		{"MushannafIbnuAbiSyaibah", "17"},
+		{"AlMujamAlKabirLithThabrani", "18"},
+		{"AlMujamAlAusath", "19"},
+		{"AlMujamAshShaghirLithThabrani", "20"},
+	}
+
+	if len(GetIndexOfKitab) != len(expected) {
+		t.Errorf("len(GetIndexOfKitab) = %d, want %d", len(GetIndexOfKitab), len(expected))
+	}
+
+	seenAliases := make(map[string]string)
+	for _, tc := range expected {
+		t.Run(tc.kitab, func(t *testing.T) {
+			got, ok := GetIndexOfKitab[tc.kitab]
+			if !ok {
+				t.Fatalf("kitab %q missing from GetIndexOfKitab", tc.kitab)
+			}
+			if got != tc.alias {
+				t.Errorf("GetIndexOfKitab[%q] = %q, want %q", tc.kitab, got, tc.alias)
+			}
+		})
+	}
+
+	for kitab, alias := range GetIndexOfKitab {
+		if other, exists := seenAliases[alias]; exists {
+			t.Errorf("duplicate alias %q shared by %q and %q", alias, other, kitab)
+		}
+		seenAliases[alias] = kitab
+	}
+}

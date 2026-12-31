@@ -776,3 +776,232 @@ func TestRoutes_SearchHaditsPaths(t *testing.T) {
 		})
 	}
 }
+
+// ============================================================
+// New kitabs ("14"–"20") search alias tests
+// ============================================================
+
+func seedNewKitabForSearch(t *testing.T, kitab string, rows []struct {
+	nomer     int
+	arabic    string
+	indonesia string
+}) {
+	t.Helper()
+	if err := database.DB.Exec(fmt.Sprintf(`CREATE TABLE IF NOT EXISTS "%s" (Nomer INTEGER PRIMARY KEY, Arabic TEXT, Indonesia TEXT, English TEXT)`, kitab)).Error; err != nil {
+		t.Fatalf("failed to create %s: %v", kitab, err)
+	}
+	for _, r := range rows {
+		if err := database.DB.Exec(fmt.Sprintf(`INSERT OR REPLACE INTO "%s" (Nomer, Arabic, Indonesia, English) VALUES (?, ?, ?, ?)`, kitab),
+			r.nomer, r.arabic, r.indonesia, "").Error; err != nil {
+			t.Fatalf("failed to seed %s Nomer %d: %v", kitab, r.nomer, err)
+		}
+	}
+	t.Cleanup(func() {
+		if database.DB != nil {
+			for _, r := range rows {
+				database.DB.Exec(fmt.Sprintf(`DELETE FROM "%s" WHERE Nomer = ?`, kitab), r.nomer)
+			}
+		}
+	})
+}
+
+func TestSearchSingleKitab_NewKitabsUseOwnAlias(t *testing.T) {
+	newKitabs := []struct {
+		kitab string
+		alias string
+	}{
+		{"SunanAlKubraLinNasai", "14"},
+		{"SunanAshShaghirLilBaihaqi", "15"},
+		{"SunanAlKubraLilBaihaqi", "16"},
+		{"MushannafIbnuAbiSyaibah", "17"},
+		{"AlMujamAlKabirLithThabrani", "18"},
+		{"AlMujamAlAusath", "19"},
+		{"AlMujamAshShaghirLithThabrani", "20"},
+	}
+
+	for i, tc := range newKitabs {
+		t.Run(tc.kitab, func(t *testing.T) {
+			app := setupTestApp(t)
+			arabToken := fmt.Sprintf("arabmarker%d", i+1)
+			idTokenA := fmt.Sprintf("indomarker%d", i+1)
+			seedNewKitabForSearch(t, tc.kitab, []struct {
+				nomer     int
+				arabic    string
+				indonesia string
+			}{
+				{nomer: 9001, arabic: "teks " + arabToken, indonesia: idTokenA + " tambahan"},
+				{nomer: 9002, arabic: "teks lain", indonesia: "lain saja"},
+			})
+
+			t.Run("single_keyword_arabic", func(t *testing.T) {
+				resp := makeRequest(t, app, "POST", "/searchHadits/"+tc.kitab+"/Arabic", map[string]interface{}{
+					"keyword": []string{arabToken},
+				})
+				if resp.StatusCode != http.StatusOK {
+					t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusOK)
+				}
+
+				var result []interface{}
+				decodeJSON(t, resp, &result)
+				if len(result) != 3 {
+					t.Fatalf("expected 3-element response, got %d", len(result))
+				}
+				if result[1] != "SEARCHRESULTCOUNT" {
+					t.Errorf("result[1] = %v, want 'SEARCHRESULTCOUNT'", result[1])
+				}
+				if result[2] != tc.kitab {
+					t.Errorf("result[2] = %v, want %q", result[2], tc.kitab)
+				}
+
+				rows, ok := result[0].([]interface{})
+				if !ok || len(rows) != 1 {
+					t.Fatalf("expected 1 row, got %v", result[0])
+				}
+				row := rows[0].(map[string]interface{})
+				if row[tc.alias] != float64(9001) {
+					t.Errorf("row[%q] = %v, want 9001 (row = %v)", tc.alias, row[tc.alias], row)
+				}
+				if _, hasZero := row["0"]; hasZero && tc.alias != "0" {
+					t.Errorf("row should be keyed by %q, not fallback '0': %v", tc.alias, row)
+				}
+			})
+
+			t.Run("multi_keyword_indonesia_fts_fallback", func(t *testing.T) {
+				// None of the new kitabs has an FTS table; multi-keyword Indonesia
+				// search must fall back to LIKE and still use the kitab's alias.
+				resp := makeRequest(t, app, "POST", "/searchHadits/"+tc.kitab+"/Indonesia", map[string]interface{}{
+					"keyword": []string{idTokenA, "tambahan"},
+				})
+				if resp.StatusCode != http.StatusOK {
+					t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusOK)
+				}
+
+				var result []interface{}
+				decodeJSON(t, resp, &result)
+				rows := result[0].([]interface{})
+				if len(rows) != 1 {
+					t.Fatalf("expected 1 row, got %d", len(rows))
+				}
+				row := rows[0].(map[string]interface{})
+				if row[tc.alias] != float64(9001) {
+					t.Errorf("row[%q] = %v, want 9001 (row = %v)", tc.alias, row[tc.alias], row)
+				}
+			})
+		})
+	}
+}
+
+func TestSearchAll_NewKitabsGroupedWithAliases(t *testing.T) {
+	app := setupTestApp(t)
+
+	newKitabs := []struct {
+		kitab string
+		alias string
+		nomer int
+	}{
+		{"SunanAlKubraLinNasai", "14", 9101},
+		{"SunanAshShaghirLilBaihaqi", "15", 9201},
+		{"SunanAlKubraLilBaihaqi", "16", 9301},
+		{"MushannafIbnuAbiSyaibah", "17", 9401},
+		{"AlMujamAlKabirLithThabrani", "18", 9501},
+		{"AlMujamAlAusath", "19", 9601},
+		{"AlMujamAshShaghirLithThabrani", "20", 9701},
+	}
+
+	books := []string{"ShahihBukhari"}
+	for _, tc := range newKitabs {
+		seedNewKitabForSearch(t, tc.kitab, []struct {
+			nomer     int
+			arabic    string
+			indonesia string
+		}{
+			{nomer: tc.nomer, arabic: "arab", indonesia: "gabungankata lain"},
+			{nomer: tc.nomer + 1, arabic: "arab", indonesia: "tidak cocok"},
+		})
+		books = append(books, tc.kitab)
+	}
+	books = append(books, "UnknownBook")
+
+	resp := makeRequest(t, app, "POST", "/searchHadits/all/Indonesia", map[string]interface{}{
+		"keyword": []string{"gabungankata", "lain"},
+		"books":   books,
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusOK)
+	}
+
+	var result map[string]interface{}
+	decodeJSON(t, resp, &result)
+
+	results, ok := result["results"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("response missing 'results' map: %v", result)
+	}
+
+	for _, tc := range newKitabs {
+		entry, ok := results[tc.kitab].(map[string]interface{})
+		if !ok {
+			t.Errorf("results missing kitab %q", tc.kitab)
+			continue
+		}
+		if entry["count"] != float64(1) {
+			t.Errorf("%s count = %v, want 1", tc.kitab, entry["count"])
+		}
+		rows, ok := entry["rows"].([]interface{})
+		if !ok || len(rows) != 1 {
+			t.Errorf("%s rows = %v, want 1 row", tc.kitab, entry["rows"])
+			continue
+		}
+		row := rows[0].(map[string]interface{})
+		if row[tc.alias] != float64(tc.nomer) {
+			t.Errorf("%s row[%q] = %v, want %d (row = %v)", tc.kitab, tc.alias, row[tc.alias], tc.nomer, row)
+		}
+		if _, hasZero := row["0"]; hasZero {
+			t.Errorf("%s row must not use fallback alias '0': %v", tc.kitab, row)
+		}
+	}
+
+	unknown := results["UnknownBook"].(map[string]interface{})
+	if unknown["count"] != float64(0) {
+		t.Errorf("UnknownBook count = %v, want 0", unknown["count"])
+	}
+
+	// total must equal sum of per-book counts (new kitabs contribute 1 each, UnknownBook 0).
+	sum := 0.0
+	for _, v := range results {
+		sum += v.(map[string]interface{})["count"].(float64)
+	}
+	if result["total"] != sum {
+		t.Errorf("total = %v, want sum of counts %v", result["total"], sum)
+	}
+	if result["total"].(float64) < 7 {
+		t.Errorf("total = %v, want at least 7 from the 7 new kitabs", result["total"])
+	}
+}
+
+func TestSearch_SpellingVariantNotRegistered(t *testing.T) {
+	app := setupTestApp(t)
+
+	// The DB table is SunanAlKubraLilBaihaqi (with 'u'), not SunanAlKabirLilBaihaqi.
+	resp := makeRequest(t, app, "POST", "/searchHadits/SunanAlKabirLilBaihaqi/Arabic", map[string]interface{}{
+		"keyword": []string{"apa"},
+	})
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Errorf("single search with unregistered spelling status = %d, want %d", resp.StatusCode, http.StatusInternalServerError)
+	}
+
+	respAll := makeRequest(t, app, "POST", "/searchHadits/all/Arabic", map[string]interface{}{
+		"keyword": []string{"apa"},
+		"books":   []string{"SunanAlKabirLilBaihaqi"},
+	})
+	if respAll.StatusCode != http.StatusOK {
+		t.Fatalf("multi search status = %d, want %d", respAll.StatusCode, http.StatusOK)
+	}
+	var result map[string]interface{}
+	decodeJSON(t, respAll, &result)
+	results := result["results"].(map[string]interface{})
+	entry := results["SunanAlKabirLilBaihaqi"].(map[string]interface{})
+	if entry["count"] != float64(0) {
+		t.Errorf("unregistered spelling count = %v, want 0", entry["count"])
+	}
+}

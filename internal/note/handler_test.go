@@ -349,23 +349,37 @@ func TestNoteGetList_NonexistentTable(t *testing.T) {
 
 func TestNoteTableName(t *testing.T) {
 	cases := map[string]string{
-		"ShahihBukhari":     "ShahihBukhariNote",
-		"bukharinote":       "ShahihBukhariNote",
-		"muslimnote":        "ShahihMuslimNote",
-		"tirmidzinote":      "SunanTirmidziNote",
-		"abudaudnote":       "SunanAbuDaudNote",
-		"nasainote":         "SunanNasaiNote",
-		"ibnumajahnote":     "SunanIbnuMajahNote",
-		"dariminote":        "SunanDarimiNote",
-		"ahmadnote":         "MusnadAhmadNote",
-		"maliknote":         "MuwathaMalikNote",
-		"daruquthninote":    "SunanDaruquthniNote",
-		"ibnukhuzaimahnote": "ShahihIbnuKhuzaimahNote",
-		"ibnuhibbannote":    "ShahihIbnuHibbanNote",
-		"mustadraknote":     "AlMustadrakNote",
-		"syafiinote":        "MusnadSyafiiNote",
-		"Muslim":            "MuslimNote",
-		"SunanDarimi":       "SunanDarimiNote",
+		"ShahihBukhari":                 "ShahihBukhariNote",
+		"bukharinote":                   "ShahihBukhariNote",
+		"muslimnote":                    "ShahihMuslimNote",
+		"tirmidzinote":                  "SunanTirmidziNote",
+		"abudaudnote":                   "SunanAbuDaudNote",
+		"nasainote":                     "SunanNasaiNote",
+		"ibnumajahnote":                 "SunanIbnuMajahNote",
+		"dariminote":                    "SunanDarimiNote",
+		"ahmadnote":                     "MusnadAhmadNote",
+		"maliknote":                     "MuwathaMalikNote",
+		"daruquthninote":                "SunanDaruquthniNote",
+		"ibnukhuzaimahnote":             "ShahihIbnuKhuzaimahNote",
+		"ibnuhibbannote":                "ShahihIbnuHibbanNote",
+		"mustadraknote":                 "AlMustadrakNote",
+		"syafiinote":                    "MusnadSyafiiNote",
+		"Muslim":                        "MuslimNote",
+		"SunanDarimi":                   "SunanDarimiNote",
+		"kubranasainote":                "SunanAlKubraLinNasaiNote",
+		"shaghirbaihaqinote":            "SunanAshShaghirLilBaihaqiNote",
+		"kubrabaihaqinote":              "SunanAlKubraLilBaihaqiNote",
+		"ibnuabisyaibahnote":            "MushannafIbnuAbiSyaibahNote",
+		"mujamkabirnote":                "AlMujamAlKabirLithThabraniNote",
+		"mujamausathnote":               "AlMujamAlAusathNote",
+		"mujamshaghirnote":              "AlMujamAshShaghirLithThabraniNote",
+		"SunanAlKubraLinNasai":          "SunanAlKubraLinNasaiNote",
+		"SunanAshShaghirLilBaihaqi":     "SunanAshShaghirLilBaihaqiNote",
+		"SunanAlKubraLilBaihaqi":        "SunanAlKubraLilBaihaqiNote",
+		"MushannafIbnuAbiSyaibah":       "MushannafIbnuAbiSyaibahNote",
+		"AlMujamAlKabirLithThabrani":    "AlMujamAlKabirLithThabraniNote",
+		"AlMujamAlAusath":               "AlMujamAlAusathNote",
+		"AlMujamAshShaghirLithThabrani": "AlMujamAshShaghirLithThabraniNote",
 	}
 	for in, want := range cases {
 		if got := noteTableName(in); got != want {
@@ -834,5 +848,142 @@ func TestNoteValidateDelete_NoJWT(t *testing.T) {
 	resp := makeNoteRequest(t, app, "GET", "/notes/validate-delete/Muslim/1", nil, "")
 	if resp.StatusCode == http.StatusOK {
 		t.Error("request without JWT should not return 200")
+	}
+}
+
+// ============================================================
+// New kitab note aliases (short code and full kitab name) tests
+// ============================================================
+
+func TestNote_NewKitabs_CRUDViaShortAliasAndFullName(t *testing.T) {
+	newKitabs := []struct {
+		kitab  string
+		alias  string
+		nomerA uint
+		nomerB uint
+	}{
+		{"SunanAlKubraLinNasai", "kubranasainote", 11, 12},
+		{"SunanAshShaghirLilBaihaqi", "shaghirbaihaqinote", 21, 22},
+		{"SunanAlKubraLilBaihaqi", "kubrabaihaqinote", 31, 32},
+		{"MushannafIbnuAbiSyaibah", "ibnuabisyaibahnote", 41, 42},
+		{"AlMujamAlKabirLithThabrani", "mujamkabirnote", 51, 52},
+		{"AlMujamAlAusath", "mujamausathnote", 61, 62},
+		{"AlMujamAshShaghirLithThabrani", "mujamshaghirnote", 71, 72},
+	}
+
+	for _, tc := range newKitabs {
+		t.Run(tc.kitab, func(t *testing.T) {
+			app := setupNoteTestApp(t)
+			createKitabTable(t, tc.kitab)
+			createNoteTable(t, tc.kitab+"Note")
+			seedNoteHadith(t, tc.kitab, tc.nomerA)
+			seedNoteHadith(t, tc.kitab, tc.nomerB)
+
+			user := seedNoteUser(t, "newkitab_"+tc.alias+"@example.com")
+			token := generateNoteTestToken(t, user.ID, user.Email)
+			noteTable := tc.kitab + "Note"
+
+			// 1. Create via short alias → must land in <FullKitab>Note (not <alias>Note).
+			createResp := makeNoteRequest(t, app, "POST", fmt.Sprintf("/notes/%s/%d", tc.alias, tc.nomerA), map[string]interface{}{
+				"note": "Created via short alias",
+			}, token)
+			if createResp.StatusCode != http.StatusNoContent {
+				t.Fatalf("create via short alias status = %d, want %d", createResp.StatusCode, http.StatusNoContent)
+			}
+
+			var countA int
+			database.DB.Raw(fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE hadith_id = ? AND deleted_at IS NULL", noteTable), tc.nomerA).Scan(&countA)
+			if countA != 1 {
+				t.Errorf("expected 1 row for hadith %d in %s, got %d", tc.nomerA, noteTable, countA)
+			}
+
+			// 2. Create another hadith via full kitab name → same underlying table.
+			createFullResp := makeNoteRequest(t, app, "POST", fmt.Sprintf("/notes/%s/%d", tc.kitab, tc.nomerB), map[string]interface{}{
+				"note": "Created via full name",
+			}, token)
+			if createFullResp.StatusCode != http.StatusNoContent {
+				t.Fatalf("create via full name status = %d, want %d", createFullResp.StatusCode, http.StatusNoContent)
+			}
+
+			// 3. GetList via short alias and via full name both return both notes.
+			for _, bookParam := range []string{tc.alias, tc.kitab} {
+				listResp := makeNoteRequest(t, app, "GET", "/notes/"+bookParam, nil, token)
+				if listResp.StatusCode != http.StatusOK {
+					t.Fatalf("GetList(%s) status = %d, want %d", bookParam, listResp.StatusCode, http.StatusOK)
+				}
+				notes := decodeNotesResponse(t, listResp)
+				if len(notes) != 2 {
+					t.Errorf("GetList(%s) got %d notes, want 2", bookParam, len(notes))
+				}
+				if notes[fmt.Sprint(tc.nomerA)] != "Created via short alias" {
+					t.Errorf("GetList(%s)[%d] = %q, want 'Created via short alias'", bookParam, tc.nomerA, notes[fmt.Sprint(tc.nomerA)])
+				}
+				if notes[fmt.Sprint(tc.nomerB)] != "Created via full name" {
+					t.Errorf("GetList(%s)[%d] = %q, want 'Created via full name'", bookParam, tc.nomerB, notes[fmt.Sprint(tc.nomerB)])
+				}
+			}
+
+			// 4. GetOne via short alias.
+			getResp := makeNoteRequest(t, app, "GET", fmt.Sprintf("/notes/%s/%d", tc.alias, tc.nomerA), nil, token)
+			if getResp.StatusCode != http.StatusOK {
+				t.Fatalf("GetOne via short alias status = %d, want %d", getResp.StatusCode, http.StatusOK)
+			}
+			var getBody map[string]interface{}
+			decodeNoteJSON(t, getResp, &getBody)
+			if getBody["note"] != "Created via short alias" {
+				t.Errorf("GetOne note = %v, want 'Created via short alias'", getBody["note"])
+			}
+
+			// 5. Update via short alias → verifies BookName normalization in update validation.
+			updResp := makeNoteRequest(t, app, "PUT", fmt.Sprintf("/notes/%s/%d", tc.alias, tc.nomerA), map[string]interface{}{
+				"note":      "Updated via short alias",
+				"book_name": tc.alias,
+			}, token)
+			if updResp.StatusCode != http.StatusNoContent {
+				t.Fatalf("update via short alias status = %d, want %d", updResp.StatusCode, http.StatusNoContent)
+			}
+			var updatedNote string
+			database.DB.Raw(fmt.Sprintf("SELECT note FROM %s WHERE hadith_id = ? AND deleted_at IS NULL", noteTable), tc.nomerA).Scan(&updatedNote)
+			if updatedNote != "Updated via short alias" {
+				t.Errorf("updated note = %q, want 'Updated via short alias'", updatedNote)
+			}
+
+			// 6. ValidateDelete via short alias.
+			valResp := makeNoteRequest(t, app, "GET", fmt.Sprintf("/notes/validate-delete/%s/%d", tc.alias, tc.nomerA), nil, token)
+			if valResp.StatusCode != http.StatusOK {
+				t.Errorf("ValidateDelete status = %d, want %d", valResp.StatusCode, http.StatusOK)
+			}
+
+			// 7. Non-existent hadith Nomer must be rejected by is_exists_db_dynamic_table (400).
+			missingResp := makeNoteRequest(t, app, "POST", fmt.Sprintf("/notes/%s/999999", tc.alias), map[string]interface{}{
+				"note": "Should fail",
+			}, token)
+			if missingResp.StatusCode != http.StatusBadRequest {
+				t.Errorf("create with missing Nomer status = %d, want %d", missingResp.StatusCode, http.StatusBadRequest)
+			}
+			var errBody map[string]interface{}
+			decodeNoteJSON(t, missingResp, &errBody)
+			if errBody["errors"] == nil {
+				t.Errorf("expected 'errors' key on missing Nomer response, got %v", errBody)
+			}
+
+			// 8. Delete via short alias → soft-deletes row in <FullKitab>Note.
+			delResp := makeNoteRequest(t, app, "DELETE", fmt.Sprintf("/notes/%s/%d", tc.alias, tc.nomerA), nil, token)
+			if delResp.StatusCode != http.StatusOK {
+				t.Errorf("delete via short alias status = %d, want %d", delResp.StatusCode, http.StatusOK)
+			}
+			var remaining int
+			database.DB.Raw(fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE hadith_id = ? AND deleted_at IS NULL", noteTable), tc.nomerA).Scan(&remaining)
+			if remaining != 0 {
+				t.Errorf("expected 0 active notes after delete, got %d", remaining)
+			}
+
+			// 9. No table named <alias>Note should exist.
+			var aliasTableCount int
+			database.DB.Raw("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", tc.alias+"Note").Scan(&aliasTableCount)
+			if aliasTableCount != 0 {
+				t.Errorf("unexpected table %s created", tc.alias+"Note")
+			}
+		})
 	}
 }

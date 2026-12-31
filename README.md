@@ -1,6 +1,6 @@
 # HaditsSoft API
 
-Backend REST API for **HaditsSoft**, a digital hadith reader and search platform. It serves 14 major kitabs with Arabic text and Indonesian translations, provides full-text search with Indonesian stemming, and powers the frontend at [haditssoft.github.io](https://github.com/haditssoft/haditssoft.github.io).
+Backend REST API for **HaditsSoft**, a digital hadith reader and search platform. It serves 21 major kitabs with Arabic text and Indonesian translations, provides full-text search with Indonesian stemming, and powers the frontend at [haditssoft.github.io](https://github.com/haditssoft/haditssoft.github.io).
 
 - [Features](#features)
 - [Tech Stack](#tech-stack)
@@ -289,6 +289,8 @@ See [Search Endpoints](#search-endpoints) for request/response shapes.
 | PUT | `/notes/:book_name/:hadith_id` | Update a note |
 | DELETE | `/notes/:book_name/:hadith_id` | Delete a note |
 
+`:book_name` accepts either the full kitab table name (e.g. `SunanAlKubraLilBaihaqi`) or its short note alias (e.g. `kubrabaihaqinote`). Either form reads/writes rows in the kitab's `<KitabName>Note` table — see [Known Kitab Names](#known-kitab-names).
+
 ### Utility
 
 | Method | Path | Auth | Description |
@@ -346,7 +348,7 @@ Response — a JSON array:
 [rows, "SEARCHRESULTCOUNT", kitabName]
 ```
 
-where `rows` is an array of `{ "<kitabIndex>": <hadithNumber> }` objects.
+where `rows` is an array of `{ "<kitabIndex>": <hadithNumber> }` objects. `<kitabIndex>` is the kitab's search alias (`"0"`–`"20"`, listed under [Known Kitab Names](#known-kitab-names)). If a kitab has no FTS table, Indonesian multi-keyword searches automatically fall back to `LIKE`.
 
 ### Multi kitab (concurrent)
 
@@ -484,24 +486,38 @@ The suite includes 180+ tests covering domain handlers, the migration pipeline, 
 
 ## Known Kitab Names
 
-Valid values for the `kitabName` path parameter (each is its own database table):
+Valid values for the `kitabName` path parameter and `models.GetIndexOfKitab` whitelist (each is its own database table):
 
-| Value                  | Kitab |
-|------------------------|-------|
-| `ShahihBukhari`        | Sahih al-Bukhari |
-| `ShahihMuslim`         | Sahih Muslim |
-| `SunanTirmidzi`        | Sunan al-Tirmidhi |
-| `SunanAbuDaud`         | Sunan Abu Dawud |
-| `SunanNasai`           | Sunan al-Nasa'i |
-| `SunanIbnuMajah`       | Sunan Ibn Majah |
-| `SunanDarimi`          | Sunan al-Darimi |
-| `MusnadAhmad`          | Musnad Ahmad |
-| `MuwathaMalik`         | Muwatta Malik |
-| `SunanDaruquthni`      | Sunan al-Daraqutni |
-| `ShahihIbnuKhuzaimah`  | Sahih Ibn Khuzaymah |
-| `ShahihIbnuHibban`     | Sahih Ibn Hibban |
-| `AlMustadrak`          | Al-Mustadrak ala al-Sahihayn |
-| `MusnadSyafii`         | Musnad al-Shafi'i |
+| Value | Kitab | Search alias | Note short alias |
+|-------|-------|--------------|------------------|
+| `ShahihBukhari` | Sahih al-Bukhari | `"0"` | `bukharinote` |
+| `ShahihMuslim` | Sahih Muslim | `"1"` | `muslimnote` |
+| `SunanTirmidzi` | Sunan al-Tirmidhi | `"2"` | `tirmidzinote` |
+| `SunanAbuDaud` | Sunan Abu Dawud | `"3"` | `abudaudnote` |
+| `SunanNasai` | Sunan al-Nasa'i | `"4"` | `nasainote` |
+| `SunanIbnuMajah` | Sunan Ibn Majah | `"5"` | `ibnumajahnote` |
+| `SunanDarimi` | Sunan al-Darimi | `"6"` | `dariminote` |
+| `MusnadAhmad` | Musnad Ahmad | `"7"` | `ahmadnote` |
+| `MuwathaMalik` | Muwatta Malik | `"8"` | `maliknote` |
+| `SunanDaruquthni` | Sunan al-Daraqutni | `"9"` | `daruquthninote` |
+| `ShahihIbnuKhuzaimah` | Sahih Ibn Khuzaymah | `"10"` | `ibnukhuzaimahnote` |
+| `ShahihIbnuHibban` | Sahih Ibn Hibban | `"11"` | `ibnuhibbannote` |
+| `AlMustadrak` | Al-Mustadrak ala al-Sahihayn | `"12"` | `mustadraknote` |
+| `MusnadSyafii` | Musnad al-Shafi'i | `"13"` | `syafiinote` |
+| `SunanAlKubraLinNasai` | Sunan al-Kubra (al-Nasa'i) | `"14"` | `kubranasainote` |
+| `SunanAshShaghirLilBaihaqi` | Sunan ash-Shaghir (al-Baihaqi) | `"15"` | `shaghirbaihaqinote` |
+| `SunanAlKubraLilBaihaqi` | Sunan al-Kubra (al-Baihaqi) | `"16"` | `kubrabaihaqinote` |
+| `MushannafIbnuAbiSyaibah` | Mushannaf Ibn Abi Shaybah | `"17"` | `ibnuabisyaibahnote` |
+| `AlMujamAlKabirLithThabrani` | Al-Mu'jam al-Kabir (at-Thabrani) | `"18"` | `mujamkabirnote` |
+| `AlMujamAlAusath` | Al-Mu'jam al-Ausat (at-Thabrani) | `"19"` | `mujamausathnote` |
+| `AlMujamAshShaghirLithThabrani` | Al-Mu'jam ash-Shaghir (at-Thabrani) | `"20"` | `mujamshaghirnote` |
+
+Notes:
+
+- **Exact table names** — names must match the database table names character-for-character. In particular, Baihaqi's Kubra table is `SunanAlKubraLilBaihaqi` (`Kubra`, not `Kabir`); `SunanAlKubraLinNasai` (alias `"14"`) is a different collection from `SunanNasai` (alias `"4"`).
+- **Search aliases** — search result rows are keyed by the search alias above (`{"14": 123}` for `SunanAlKubraLinNasai`, etc.). Any client mapping result keys back to table names (e.g. an `arrayOfKitabsName` array indexed by integer key) must list all 21 kitabs in this exact order at indices `0`–`20` and must not reorder `"0"`–`"13"`.
+- **Note aliases** — `/notes/:book_name/...` accepts either the full `Value` (`SunanAlKubraLinNasai`) or the `Note short alias` (`kubranasainote`); both resolve to `<Value>Note` (e.g. `SunanAlKubraLinNasaiNote`). Do not pass note short aliases to non-note endpoints.
+- **Other kitab endpoints** — hadith data (`/loadMainData`, etc.), search, bookmarks, last-read, admin (`/admin/:kitabName`), `/ai/ask`, and all `/ai/cron/...` endpoints take the full kitab name (`Value`). Per-book `<kitabName>Summary` tables are created for all 21 kitabs on startup (`models.EnsureSummaryTables()`). Collections without an `FTS<kitabName>` table (including the 7 newer ones) fall back to `LIKE` for Indonesian multi-keyword search.
 
 ---
 
